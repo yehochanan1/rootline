@@ -23,6 +23,10 @@ import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.Voice;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import android.view.Gravity;
 import android.view.Surface;
 import android.view.SurfaceHolder;
@@ -79,6 +83,14 @@ public final class ScalpCameraActivity extends Activity
     private final Handler guidedHandler = new Handler(Looper.getMainLooper());
     private final AutoCaptureGate gate = new AutoCaptureGate();
     private MediaPlayer instruction;
+    private final CrownCaptureGate crownGate = new CrownCaptureGate();
+    private final ExecutorService faceWorker = Executors.newSingleThreadExecutor();
+    private boolean probingFace, offlineSpeech, crownManualFallback;
+    private int crownRun, faceSeenStreak, faceFreeStreak;
+    private long faceChecked, nextFaceProbe;
+    private float faceTiltZ;
+    private boolean eyesCentered, faceVisible;
+    private TextToSpeech speech;
     
     private int guideState = AutoCaptureGate.OFF, remaining = 2;
     private int lastLum = 0;
@@ -153,12 +165,12 @@ public final class ScalpCameraActivity extends Activity
             cues=!cues;
             getSharedPreferences("rootline",MODE_PRIVATE).edit().putBoolean("camera_cues",cues).apply();
             voiceLabel.setText(cues?"Cues: on":"Cues: off");
-            if(!cues)stopCue();
+            if(!cues) { stopCue(); if(speech!=null) speech.stop(); }
         });
         helpers.addView(voiceLabel,new LinearLayout.LayoutParams(0,dp(45),1f));
         timerLabel=label("Timer without tilt",13,MUTED);
         timerLabel.setGravity(Gravity.CENTER);timerLabel.setMinHeight(dp(45));
-        timerLabel.setOnClickListener(v->{if (!gate.armed() && ready && pending==null) confirmTimer();});
+        timerLabel.setOnClickListener(v->{if (!guidanceArmed() && ready && pending==null) confirmTimer();});
         helpers.addView(timerLabel,new LinearLayout.LayoutParams(0,dp(45),1f));
         root.addView(helpers);
 
@@ -203,7 +215,8 @@ public final class ScalpCameraActivity extends Activity
         capture.setOnClickListener(v -> {
             if (pending != null) saveClick();
             else if (!hasPermission()) askForCamera(true);
-            else if (gate.armed()) { stopGuide(); error=null; refreshUi(); }
+            else if (guidanceArmed()) { stopGuide(); error=null; refreshUi(); }
+            else if (crownSupported() && !crownManualFallback) beginCrown();
             else if (motionSensor==null) confirmTimer();
             else beginGuide(false);
         });
@@ -283,7 +296,8 @@ public final class ScalpCameraActivity extends Activity
 
     @Override protected void onDestroy() {
         stopGuide();
-        
+        faceWorker.shutdownNow();
+        if(speech!=null) { speech.shutdown(); speech=null; }
         closeCamera();
         super.onDestroy();
     }
@@ -316,7 +330,7 @@ public final class ScalpCameraActivity extends Activity
 
     @Override public void surfaceCreated(SurfaceHolder holder) { maybeOpenCamera(); }
     @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) { maybeOpenCamera(); }
-    @Override public void surfaceDestroyed(SurfaceHolder holder) { closeCamera(); }
+    @Override public void surfaceDestroyed(SurfaceHolder holder) { stopGuide(); closeCamera(); }
 
     private int screenDegrees() {
         switch (getWindowManager().getDefaultDisplay().getRotation()) {
@@ -423,6 +437,7 @@ public final class ScalpCameraActivity extends Activity
         if (next < 0) return;
         closeCamera();
         cameraId = next;
+        crownManualFallback=false;
         loadLens();
         error = null;
         maybeOpenCamera();
@@ -468,7 +483,7 @@ public final class ScalpCameraActivity extends Activity
     @Override public void onAccuracyChanged(Sensor sensor, int accuracy) { }
 
     private String positionTip(){
-        if(zone.equalsIgnoreCase("Crown"))return "Sit down. Use the front camera and lift the phone just above your forehead, screen toward you. Tuck your chin until the swirl on top is in the oval.";
+        if(isCrown())return "Sit down. Start with the front camera at eye level, then raise it when prompted. With the rear camera, use the outline.";
         if(zone.equalsIgnoreCase("Left temple"))return "Turn your head a little to the right. Center your left temple in the outline.";
         if(zone.equalsIgnoreCase("Right temple"))return "Turn your head a little to the left. Center your right temple in the outline.";
         return "Face forward in even light. Hold the phone slightly above eye level. Center your hairline.";
@@ -516,6 +531,129 @@ public final class ScalpCameraActivity extends Activity
         if(instruction!=null){try{instruction.release();}catch(RuntimeException ignored){}instruction=null;}
     }
 
+    private boolean isCrown(){return "Crown".equalsIgnoreCase(zone);}
+    private boolean crownSupported(){return isCrown() && motionSensor!=null
+            && facing==Camera.CameraInfo.CAMERA_FACING_FRONT;}
+    private boolean guidanceArmed(){return gate.armed() || crownGate.armed();}
+
+    private void beginCrown(){
+        if(camera==null || !active || !ready || busy || pending!=null)return;
+        stopGuide();
+        try {
+            if(camera.getParameters().getPreviewFormat()!=ImageFormat.NV21)
+                throw new IllegalStateException("Unsupported crown preview format");
+            camera.setPreviewCallback(this::previewSample);
+        } catch(RuntimeException unsupported) {
+            crownManualFallback=true;
+            stopGuide();
+            error="Face guidance is unavailable on this camera. Use the outline and review the result.";
+            refreshUi();return;
+        }
+        error=null; resetSamples();
+        faceChecked=nextFaceProbe=0;faceSeenStreak=faceFreeStreak=0;eyesCentered=faceVisible=false;
+        crownGate.arm(SystemClock.elapsedRealtime());
+        prepareCrownSpeech();
+        sayCrown("Point the phone at your face. Look straight ahead.");
+        refreshUi();guidedHandler.postDelayed(guidanceTick,120);
+    }
+
+    private void prepareCrownSpeech(){
+        if(!cues || speech!=null)return;
+        speech=new TextToSpeech(this, result->guidedHandler.post(()->{
+            if(result!=TextToSpeech.SUCCESS || speech==null || isDestroyed())return;
+            try {
+                Voice best=null;
+                java.util.Set<Voice> voices=speech.getVoices();
+                if(voices!=null)for(Voice v:voices) {
+                    if(v.isNetworkConnectionRequired()
+                            || !Locale.ENGLISH.getLanguage().equals(v.getLocale().getLanguage())
+                            || (v.getFeatures()!=null && v.getFeatures().contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)))continue;
+                    if(best==null || v.getQuality()>best.getQuality()
+                            || (v.getQuality()==best.getQuality() && Locale.US.equals(v.getLocale()) && !Locale.US.equals(best.getLocale())))best=v;
+                }
+                offlineSpeech=best!=null && speech.setVoice(best)==TextToSpeech.SUCCESS;
+                if(offlineSpeech)speech.setSpeechRate(.96f);
+                if(crownGate.stage()==CrownCaptureGate.FACE)
+                    sayCrown("Point the phone at your face. Look straight ahead.");
+            } catch(RuntimeException ignored){offlineSpeech=false;}
+        }));
+    }
+
+    private void sayCrown(String caption){
+        if(!cues || !active || !offlineSpeech || speech==null)return;
+        try{speech.speak(caption,TextToSpeech.QUEUE_FLUSH,null,"crown-"+crownRun);}
+        catch(RuntimeException ignored){}
+    }
+
+    private void sampleFace(byte[] data,long now){
+        if(probingFace || now<nextFaceProbe)return;
+        nextFaceProbe=now+210;
+        int rot=jpegRotation();
+        int rw=rot%180==0?previewWidth:previewHeight;
+        int rh=rot%180==0?previewHeight:previewWidth;
+        int w=Math.max(2,(CrownFaceProbe.SHORT*rw/Math.min(rw,rh)+1)&~1);
+        int h=Math.max(2,CrownFaceProbe.SHORT*rh/Math.min(rw,rh));
+        // A camera can switch or the user can cancel while an analysis is in flight.
+        final int epoch=crownRun;
+        final int[] pixels=CrownFaceProbe.sample(data,previewWidth,previewHeight,rot,w,h);
+        probingFace=true;
+        faceWorker.execute(()->{
+            CrownFaceProbe.Signal observed;
+            try{observed=CrownFaceProbe.analyze(pixels,w,h);}
+            catch(RuntimeException unavailable){observed=null;}
+            final CrownFaceProbe.Signal signal=observed;
+            guidedHandler.post(()->{
+                probingFace=false;
+                if(crownRun!=epoch || !active || !crownGate.armed())return;
+                if(signal==null){
+                    crownManualFallback=true;stopGuide();
+                    error="Face guidance didn’t start. Use the outline and review the result.";
+                    refreshUi();return;
+                }
+                if(faceChecked==0 || now-faceChecked>680) { faceSeenStreak=0; faceFreeStreak=0; }
+                faceChecked=now;
+                eyesCentered=signal.centered;faceVisible=signal.visible;
+                faceSeenStreak=signal.centered?faceSeenStreak+1:0;
+                faceFreeStreak=signal.visible?0:faceFreeStreak+1;
+            });
+        });
+    }
+
+    private void runCrown(long now){
+        boolean fresh=faceChecked>0 && now-faceChecked<650;
+        boolean lit=lastFrame>0 && now-lastFrame<650 && lastLum>=30;
+        boolean freshTilt=tilt!=null && now-lastSignal<550;
+        int before=crownGate.stage();
+        boolean lift=freshTilt && tilt[2]<=-.24f && faceTiltZ-tilt[2]>=.31f
+                && Math.abs(tilt[0])<=.42f && (reference==null || deviation()<=MATCH_TOLERANCE);
+        int after=crownGate.update(now,freshTilt && tilt[2]>-.35f && fresh && eyesCentered && faceSeenStreak>=2,
+                lift,fresh && !faceVisible && faceFreeStreak>=2,lit,stable()&&frameShift<7.5);
+        if(before==CrownCaptureGate.FACE && after==CrownCaptureGate.LIFT){
+            faceTiltZ=tilt[2];faceFreeStreak=0;
+            playCue(R.raw.cue_lock);
+            int epoch=crownRun;
+            guidedHandler.postDelayed(()->{
+                if(epoch==crownRun && crownGate.stage()==CrownCaptureGate.LIFT)
+                    sayCrown("Raise your phone above your head. Aim at your crown.");
+            },225);
+        }
+        if(before!=CrownCaptureGate.HOLD && after==CrownCaptureGate.HOLD){
+            if(speech!=null)speech.stop();
+            playCue(R.raw.cue_taken);
+        }
+        if(after==CrownCaptureGate.FIRE){
+            timedShot=false;stopGuide();takePhoto(true);return;
+        }
+        if(after==CrownCaptureGate.TIMEOUT){
+            stopGuide();
+            error=before==CrownCaptureGate.FACE
+                ?"Couldn’t line up your face. Try even light or use the manual timer."
+                :"Couldn’t line up the crown. Try again or use the manual timer.";
+            refreshUi();return;
+        }
+        refreshUi();guidedHandler.postDelayed(guidanceTick,100);
+    }
+
     private void confirmTimer(){
         new AlertDialog.Builder(this).setTitle("Use a timer without tilt?")
             .setMessage("If tilt matching isn't practical, the timer can still wait for a well-lit, steady preview. Review the framing before saving.")
@@ -525,7 +663,7 @@ public final class ScalpCameraActivity extends Activity
     private void beginGuide(boolean timer){
         if(camera==null || !active || !ready || busy || pending!=null)return;
         stopGuide();
-        error=null;lastFrame=lastSample=0;lastLum=0;previousLuma=null;frameShift=100.0;
+        error=null;resetSamples();
         gate.arm(SystemClock.elapsedRealtime(),timer);
         guideState=AutoCaptureGate.PREP;
         try{camera.setPreviewCallback(this::previewSample);}
@@ -533,15 +671,20 @@ public final class ScalpCameraActivity extends Activity
         refreshUi();guidedHandler.postDelayed(guidanceTick,150);
     }
 
+    private void resetSamples(){
+        lastFrame=lastSample=0;lastLum=0;previousLuma=null;frameShift=100.0;
+    }
+
     private void stopGuide(){
+        crownRun++;crownGate.cancel();
         guidedHandler.removeCallbacks(guidanceTick);gate.cancel();guideState=AutoCaptureGate.OFF;
-        stopCue();
+        stopCue();if(speech!=null)speech.stop();
         if(camera!=null)try{camera.setPreviewCallback(null);}catch(RuntimeException ignored){}
     }
 
     private void previewSample(byte[] data,Camera viewCamera){
         long now=SystemClock.elapsedRealtime();
-        if(!gate.armed() || data==null || now-lastSample<145L || previewWidth<16 || previewHeight<16
+        if(!guidanceArmed() || viewCamera!=camera || data==null || now-lastSample<145L || previewWidth<16 || previewHeight<16
             || data.length<previewWidth*previewHeight)return;
         lastSample=now;
         byte[] points=new byte[96];int j=0,sum=0,diff=0;
@@ -554,11 +697,13 @@ public final class ScalpCameraActivity extends Activity
         }
         lastLum=sum/points.length;frameShift=previousLuma==null?100.0:diff/(double)points.length;
         previousLuma=points;lastFrame=now;
+        if(crownGate.armed() && lastLum>=30)sampleFace(data,now);
     }
 
     private void runGuidance(){
-        if(!active || !gate.armed())return;
+        if(!active || !guidanceArmed())return;
         long now=SystemClock.elapsedRealtime();
+        if(crownGate.armed()){runCrown(now);return;}
         boolean has=(lastFrame>0 && now-lastFrame<750L);
         double d=deviation();
         boolean tiltHealthy=tilt!=null && now-lastSignal<650L && (reference==null || (!Double.isNaN(d)&&d<=MATCH_TOLERANCE));
@@ -566,7 +711,7 @@ public final class ScalpCameraActivity extends Activity
         boolean resting=frameShift<7.5 && (timer || stable());
         int state=gate.update(now,ready && camera!=null,has,lastLum>=30,tiltHealthy,resting);
         if(state==AutoCaptureGate.FIRE){
-            timedShot=timer;stopGuide();takePhoto();return;
+            timedShot=timer;stopGuide();takePhoto(false);return;
         }
         if(state==AutoCaptureGate.TIMEOUT){
             stopGuide();error="Couldn’t lock a steady frame. Try more light, or use the timer without tilt.";refreshUi();return;
@@ -591,6 +736,19 @@ public final class ScalpCameraActivity extends Activity
         } else if (busy) line = "Preparing your private photo…";
         else if (error != null) { line=error; accent=AMBER; }
         else if (!ready) line = "Preparing camera…";
+        else if(crownGate.armed()){
+            int step=crownGate.stage();
+            if(step==CrownCaptureGate.FACE) {
+                line="Point at your face. Look straight ahead.";
+                if(lastFrame>0 && lastLum<30){line="Find even light, then look straight ahead.";accent=AMBER;}
+            } else if(step==CrownCaptureGate.HOLD){line="Hold still. Taking your crown photo…";accent=GREEN;}
+            else if(lastFrame>0 && lastLum<30){line="Move into even light. Keep the phone above your head.";accent=AMBER;}
+            else {
+                line="Raise the phone above your head. Aim down at your crown.";
+                if(tilt!=null && tilt[2]<-.24f && reference!=null && deviation()>MATCH_TOLERANCE)
+                    line="Tilt toward your baseline photo. Keep your crown in the oval.";
+            }
+        }
         else if (gate.armed()) {
             switch(guideState){
                 case AutoCaptureGate.PREP: line="Line up the scalp area inside the outline."; break;
@@ -614,18 +772,24 @@ public final class ScalpCameraActivity extends Activity
         }
         if(!line.contentEquals(status.getText()))status.setText(line);
         status.setTextColor(accent);
-        String stage=pending!=null?"3   REVIEW AND SAVE":gate.armed()&&guideState!=AutoCaptureGate.PREP?"2   HOLD STILL":"1   POSITION THE PHONE";
+        int crownStage=crownGate.stage();
+        String stage=pending!=null?"REVIEW AND SAVE"
+                :crownStage==CrownCaptureGate.FACE?"1   FACE FORWARD"
+                :crownStage==CrownCaptureGate.LIFT?"2   RAISE TO YOUR CROWN"
+                :crownStage==CrownCaptureGate.HOLD?"3   HOLD STILL"
+                :gate.armed()&&guideState!=AutoCaptureGate.PREP?"2   HOLD STILL":"1   POSITION THE PHONE";
         if(!stage.contentEquals(stepLabel.getText()))stepLabel.setText(stage);
-        if(crownReference!=null)((View)crownReference.getParent()).setVisibility(pending==null?View.VISIBLE:View.INVISIBLE);
-        timerLabel.setVisibility(!gate.armed()&&pending==null?View.VISIBLE:View.INVISIBLE);
+        if(crownReference!=null)((View)crownReference.getParent()).setVisibility(pending==null && crownStage!=CrownCaptureGate.FACE?View.VISIBLE:View.INVISIBLE);
+        timerLabel.setVisibility(!guidanceArmed()&&pending==null?View.VISIBLE:View.INVISIBLE);
         guide.accent = accent; guide.invalidate();
         other.setText(pending != null ? "Retake" : "Flip camera");
-        other.setEnabled(!busy && !gate.armed() && (pending != null || canSwitch()));
-        capture.setText(pending != null ? "Save photo" : gate.armed() ? "Cancel capture" : hasPermission() ? "Start capture" : "Allow camera");
+        other.setEnabled(!busy && !guidanceArmed() && (pending != null || canSwitch()));
+        capture.setText(pending != null ? "Save photo" : guidanceArmed() ? "Cancel capture"
+                : !hasPermission() ? "Allow camera" : crownSupported() && !crownManualFallback ? "Start crown guide" : "Start capture");
         capture.setEnabled(!busy && cameraId >= 0 && (pending != null || !hasPermission() || ready));
     }
 
-    private void takePhoto() {
+    private void takePhoto(boolean crownShot) {
         if (camera == null || !ready || busy) return;
         busy = true; error = null;
         wasStable = !timedShot && stable();
@@ -655,7 +819,7 @@ public final class ScalpCameraActivity extends Activity
                             surface.setVisibility(View.INVISIBLE);
                             guide.setVisibility(View.GONE);
                             review.setVisibility(View.VISIBLE);
-                            playCue(R.raw.cue_taken);
+                            if(!crownShot)playCue(R.raw.cue_taken);
                         }
                         refreshUi();
                     });
@@ -768,6 +932,12 @@ public final class ScalpCameraActivity extends Activity
             c.drawLine(cx,cy+ry,cx,cy+ry-notch,p);
             c.drawLine(cx-rx,cy,cx-rx+notch,cy,p);
             c.drawLine(cx+rx,cy,cx+rx-notch,cy,p);
+            if(crownGate.stage()==CrownCaptureGate.FACE){
+                float ey=cy-(b-t)*.08f, sep=(r-l)*.13f;
+                c.drawCircle(cx-sep,ey,dp(5),p);
+                c.drawCircle(cx+sep,ey,dp(5),p);
+                return;
+            }
             p.setStrokeWidth(dp(1));
             c.drawLine(cx-dp(6),cy,cx+dp(6),cy,p);
             c.drawLine(cx,cy-dp(6),cx,cy+dp(6),p);

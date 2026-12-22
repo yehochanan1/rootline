@@ -1,4 +1,4 @@
-# Rootline · Android prototype 0.4
+# Rootline · Android prototype 0.5
 
 December 2026 · Working name · Android 6.0+ · U.S. medication guide
 
@@ -14,6 +14,15 @@ grow hair. The ambient audio was generated for this prototype.
   or preview moves or the light drops. It does not detect the scalp itself,
   measure distance, or guarantee head position. Review is required before saving. Compare
   oldest and newest photos, inspect history, and delete an image or reset.
+- Crown guide (front lens): align both eyes in the live preview. A chime and
+  short spoken prompt (if an offline English voice is installed and cues are on)
+  tell you to raise the phone. A second chime asks you to hold still; it shoots
+  after a short steady hold. Face setup is never photographed or saved, and the
+  live analysis does not go online. Position is estimated from the downwards
+  phone tilt relative to face setup, a fresh preview without a visible face,
+  and your saved phone tilt when available. The app cannot verify that the
+  crown swirl is centered; use the outline, thumbnail, and review. The manual
+  timer remains available if face detection or tilt cannot lock.
 - Research: dated, clearly labeled curated stories, plus an on-demand
   PubMed search for recent trial-related abstracts. It does not scrape
   independent social discussions or auto-summarize unreviewed studies.
@@ -62,7 +71,12 @@ Signed output: `build/public/Rootline-Android-Prototype.apk`.
 ## Automated check
 `tests/AutoCaptureGateTest.java` exercises preparation, steady lock, restart on
 motion, low light, angle mismatch, stale preview, fallback, cancel and timeout.
-This test runs without a phone; camera preview, crown framing and cues are device tests.
+`tests/CrownCaptureGateTest.java` exercises the face-only stage, lift, face-free
+preview, stability, reset, timeout and cancel. These tests run without a phone;
+check the actual front camera, crown framing, and voice/chimes on a physical device.
+Try leaving the phone at eye level, moving it after the second chime, starting
+in a dim room, and leaving the screen before the shutter. No face setup image
+should appear in the review or journal.
 
 ## Before public release
 Validate repeat photo framing and sensor behavior on several physical phones.
