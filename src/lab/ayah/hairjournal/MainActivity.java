@@ -261,6 +261,15 @@ public class MainActivity extends Activity {
   space(body,13);
   guideCard("LIQUID  •  OTC","5% topical solution","Often the less expensive option, especially in generic multipacks; prices vary. The example label contains alcohol and propylene glycol. Check the label if either ingredient has irritated your scalp.","Read solution Drug Facts","https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=c4326bb4-aa09-4bed-946e-df84d7c7ae48");
   guideCard("FOAM  •  OTC","5% topical foam","The example foam does not list propylene glycol, but contains alcohol and other ingredients. Foam can cost more per labeled month. Compare the specific labels and package sizes.","Read foam Drug Facts","https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=d3260777-d56a-4a35-ac82-b0e8e8021517");
+  LinearLayout shedding=card(body);label(shedding,"STARTING TOPICAL MINOXIDIL");space(shedding,6);
+  shedding.addView(txt("What if I shed more at first?",20,TEXT,true));space(shedding,4);
+  paragraph(shedding,"The U.S. leaflet for men’s 5% solution says shedding may briefly increase. If the extra shedding continues after two weeks, it advises seeing a doctor. The leaflet says some men may need four months to see results.");
+  space(shedding,6);
+  paragraph(shedding,"In a small 2025 study, people counted more shed hairs at week four than before starting. A separate study enrolled 142 people at three Chinese hospitals to track shedding using wash counts. Neither study had an untreated comparison group. Their timelines cannot predict yours, and shedding is not proof of regrowth.");
+  space(shedding,8);
+  shedding.addView(action("Read U.S. leaflet ↗",()->open("https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=c4326bb4-aa09-4bed-946e-df84d7c7ae48"),false));
+  shedding.addView(action("Read 49-person study ↗",()->open("https://doi.org/10.1080/09546634.2025.2480739"),false));
+  shedding.addView(action("Read three-hospital study ↗",()->open("https://pubmed.ncbi.nlm.nih.gov/40835129/"),false));
   LinearLayout c=card(body);label(c,"COMPARE WHAT YOU WOULD PAY");space(c,7);c.addView(txt("Cost per labeled month",19,TEXT,true));paragraph(c,"Enter checkout price including shipping and the months of supply stated on the package.");
   EditText price=input("Total cost",false),qty=input("Months of supply",false);
   LinearLayout rr=row();rr.addView(price,new LinearLayout.LayoutParams(0,px(51),1));space(rr,0);rr.addView(qty,new LinearLayout.LayoutParams(0,px(51),1));c.addView(rr);TextView ans=txt("— per month",17,TEXT,true);c.addView(ans);space(c,8);
