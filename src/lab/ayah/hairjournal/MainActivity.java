@@ -1,0 +1,350 @@
+package lab.ayah.hairjournal;
+
+import android.app.*;
+import android.content.*;
+import android.content.res.Configuration;
+import android.graphics.*;
+import android.graphics.drawable.GradientDrawable;
+import android.media.*;
+import android.net.Uri;
+import android.os.*;
+import android.text.*;
+import android.view.*;
+import android.widget.*;
+import org.json.*;
+import java.io.*;
+import java.net.*;
+import java.nio.charset.StandardCharsets;
+import java.text.*;
+import java.util.*;
+import java.util.concurrent.*;
+
+public class MainActivity extends Activity {
+ static final String[] ZONES={"Crown","Hairline","Left temple","Right temple"};
+ static final String[] NOTES={
+  "One steady check-in is enough for today.",
+  "A photo is a record, not a verdict. Keep the conditions consistent and give yourself time.",
+  "You don't have to look for change every day. Pick a repeatable routine, then get back to your day.",
+  "Pause for a breath. The goal today is a useful comparison, not a perfect picture.",
+  "Come back to the same light, the same distance, and the same angle. Let the photos tell their own story."
+ };
+ static final class Entry {
+  final String file, zone, alignment;
+  final long time;
+  Entry(String f,String z,long t,String a){file=f;zone=z;time=t;alignment=a;}
+ }
+ static final class Study {
+  final String stamp, title, desc, url;
+  Study(String s,String t,String d,String u){stamp=s;title=t;desc=d;url=u;}
+ }
+ final List<Study> updated=new ArrayList<>();
+ final ExecutorService worker=Executors.newSingleThreadExecutor();
+ final List<Entry> entries=new ArrayList<>();
+ static final Study[] STARTER={
+  new Study("DEC 9, 2026  •  EARLY RESEARCH / LAB","SEMA3C and the hair growth cycle","Researchers found lower SEMA3C expression in affected areas in both pattern hair loss and alopecia areata. Human hair follicles grown in the lab grew longer over six days when given SEMA3C. This did not test scalp regrowth or safety in people.","https://doi.org/10.3389/fmed.2026.2023760"),
+  new Study("NOV 3, 2026  •  EARLY RESEARCH / MICE","An experimental comb treatment outperformed minoxidil in mice","At day 28, fur covered nearly all of the treated patch versus about 70% with topical minoxidil in the same mouse model. The better result came from electrical stimulation combined with two experimental treatments, not the comb alone. Safety and benefit in humans were not tested.","https://www.nature.com/articles/s41467-026-79122-3"),
+  new Study("OCT 14, 2026  •  TRIAL UPDATE","PP405 enters a Phase 2/3 trial","The sponsor reported the first participant was dosed in AWAKEN, a trial of topical PP405 in men with pattern hair loss. That is a milestone, not an efficacy result or an approval.","https://clinicaltrials.gov/study/NCT07819435"),
+  new Study("SEP 21, 2026  •  RANDOMIZED TRIAL","Oral and topical minoxidil compared","A 100-person trial found no significant difference in photo-rated improvement after 24 weeks. It was not designed to establish equivalence. Unwanted hair was reported more often with oral treatment.","https://pubmed.ncbi.nlm.nih.gov/43047224/"),
+  new Study("APR 15, 2026  •  SPONSOR REPORT","Clascoterone at 12 months","The sponsor reported continued gains among selected responders who stayed on treatment. This is follow-up in a selected group, not U.S. approval for pattern hair loss.","https://www.cosmohealthconfidence.com/news/98958067-clascoterone-12-month-safety-results-ende")
+ };
+ private android.content.SharedPreferences prefs;
+ private LinearLayout root, body;
+ private MediaPlayer player;
+ private AudioManager soundManager;
+ private final AudioManager.OnAudioFocusChangeListener focus=event->{if(event==AudioManager.AUDIOFOCUS_LOSS || event==AudioManager.AUDIOFOCUS_LOSS_TRANSIENT)stopAudio();else if(event==AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK && player!=null)player.setVolume(.09f,.09f);else if(event==AudioManager.AUDIOFOCUS_GAIN && player!=null)player.setVolume(.28f,.28f);};
+ private int tab=0;
+ private String zone=ZONES[0];
+ private boolean dark,fetching=false;
+ private String feedStatus="";
+ private int BG,SURFACE,TEXT,MUTED,ACCENT,ONACCENT,PALE,LINE;
+ private TextView sound;
+ private boolean disposed=false;
+
+ @Override public void onCreate(Bundle restore) {
+  super.onCreate(restore);
+  prefs=getSharedPreferences("rootline",MODE_PRIVATE);
+  if(restore!=null){tab=restore.getInt("tab");zone=restore.getString("zone","Crown");}
+  loadEntries(); show();
+ }
+ @Override protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putInt("tab",tab);b.putString("zone",zone);}
+ @Override protected void onStart(){super.onStart();if(prefs!=null && prefs.getBoolean("music",false)) play();}
+ @Override protected void onStop(){stopAudio();super.onStop();}
+ @Override protected void onDestroy(){disposed=true;stopAudio();worker.shutdownNow();super.onDestroy();}
+ private AlertDialog.Builder alert(){return new AlertDialog.Builder(this,dark?android.R.style.Theme_Material_Dialog_Alert:android.R.style.Theme_Material_Light_Dialog_Alert);}
+ private void palette(){
+  int sys=getResources().getConfiguration().uiMode&Configuration.UI_MODE_NIGHT_MASK;
+  String setting=prefs.getString("theme","System");
+  dark=setting.equals("Dark")||(setting.equals("System")&&sys==Configuration.UI_MODE_NIGHT_YES);
+  BG=Color.parseColor(dark?"#101E18":"#ECF3EB");
+  SURFACE=Color.parseColor(dark?"#1A2D24":"#F9FCF7");
+  TEXT=Color.parseColor(dark?"#EDF5EA":"#173527");
+  MUTED=Color.parseColor(dark?"#B6C9BB":"#4E6A58");
+  ACCENT=Color.parseColor(dark?"#BEE2BA":"#315C45");
+  ONACCENT=Color.parseColor(dark?"#193427":"#FFFFFF");
+  PALE=Color.parseColor(dark?"#274236":"#DDEADC");
+  LINE=Color.parseColor(dark?"#375143":"#CCDCCD");
+ }
+ private int px(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
+ private GradientDrawable fill(int c,float radius,int border){
+  GradientDrawable d=new GradientDrawable();d.setColor(c);d.setCornerRadius(px(radius));if(border!=0)d.setStroke(px(1),border);return d;
+ }
+ private LinearLayout col(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
+ private LinearLayout row(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.HORIZONTAL);return l;}
+ private LinearLayout.LayoutParams lp(int w,int h){return new LinearLayout.LayoutParams(w,h);}
+ private TextView txt(String s,float size,int color,boolean bold){
+  TextView v=new TextView(this);v.setText(s);v.setTextSize(size);v.setTextColor(color);v.setIncludeFontPadding(true);
+  if(bold)v.setTypeface(android.graphics.Typeface.create("sans-serif-medium",0));v.setLineSpacing(px(2),1.04f);return v;
+ }
+ private void space(LinearLayout l,int h){l.addView(new View(this),lp(-1,px(h)));}
+ private void label(LinearLayout l,String s){TextView v=txt(s,11,MUTED,true);v.setLetterSpacing(.15f);l.addView(v);}
+ private void title(LinearLayout l,String s){TextView v=txt(s,35,TEXT,false);v.setTypeface(Typeface.create("serif",Typeface.NORMAL));l.addView(v);}
+ private void paragraph(LinearLayout l,String s){l.addView(txt(s,14,MUTED,false));}
+ private TextView action(String name,Runnable fn,boolean primary){
+  TextView t=txt(name,14,primary?ONACCENT:TEXT,true);t.setGravity(Gravity.CENTER);t.setMinHeight(px(48));t.setPadding(px(13),px(9),px(13),px(9));t.setBackground(fill(primary?ACCENT:PALE,14,0));t.setOnClickListener(v->fn.run());t.setFocusable(true);return t;
+ }
+ private LinearLayout card(LinearLayout parent){
+  LinearLayout l=col();l.setPadding(px(17),px(15),px(17),px(15));l.setBackground(fill(SURFACE,21,LINE));LinearLayout.LayoutParams p=lp(-1,-2);p.bottomMargin=px(12);parent.addView(l,p);return l;
+ }
+ private void show(){
+  palette();
+  getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);
+  getWindow().getDecorView().setSystemUiVisibility(dark?0:View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|(Build.VERSION.SDK_INT>=26?View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR:0));
+  root=col();root.setBackgroundColor(BG);
+  root.setOnApplyWindowInsetsListener((v,in)->{
+    if(Build.VERSION.SDK_INT>=35){android.graphics.Insets q=in.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());v.setPadding(q.left,q.top,q.right,q.bottom);}
+    return in;
+  });
+  setContentView(root);root.requestApplyInsets();
+  LinearLayout header=row();header.setGravity(Gravity.CENTER_VERTICAL);header.setPadding(px(18),px(5),px(18),px(5));root.addView(header,lp(-1,px(57)));
+  ImageView icon=new ImageView(this);icon.setImageResource(R.drawable.rootline);icon.setContentDescription(null);icon.setBackground(fill(PALE,11,0));icon.setClipToOutline(true);header.addView(icon,lp(px(33),px(33)));
+  TextView brand=txt("  Rootline",23,TEXT,true);brand.setTypeface(Typeface.create("serif",Typeface.BOLD));header.addView(brand,new LinearLayout.LayoutParams(0,-2,1));
+  sound=action(prefs.getBoolean("music",false)?"Sound on":"Sound off",()->{
+   boolean on=!prefs.getBoolean("music",false);prefs.edit().putBoolean("music",on).apply();
+   if(on)play();else stopAudio();
+   sound.setText(on?"Sound on":"Sound off");
+  },false);header.addView(sound,lp(-2,px(43)));
+  TextView opts=action("⋯",this::settings,false);opts.setContentDescription("Settings");LinearLayout.LayoutParams op=lp(px(46),px(43));op.leftMargin=px(6);header.addView(opts,op);
+  ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setVerticalScrollBarEnabled(false);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+  body=col();body.setPadding(px(19),px(8),px(19),px(16));scroll.addView(body,new ScrollView.LayoutParams(-1,-2));
+  switch(tab){case 1:photos();break;case 2:feed();break;case 3:guide();break;default:today();}
+  LinearLayout nav=row();nav.setPadding(px(11),px(5),px(11),px(8));nav.setGravity(Gravity.CENTER);nav.setBackgroundColor(BG);
+  String[] n={"Today","Photos","Research","Guide"};String[] sy={"◉","▣","≋","◇"};
+  for(int j=0;j<n.length;j++){
+   final int k=j;
+   TextView b=txt(sy[j]+"\n"+n[j],13,j==tab?ACCENT:MUTED,true);b.setGravity(Gravity.CENTER);b.setContentDescription(n[j]+(j==tab?", selected":""));
+   b.setBackground(fill(j==tab?PALE:BG,14,0));b.setFocusable(true);b.setOnClickListener(v->{tab=k;show();});
+   LinearLayout.LayoutParams np=new LinearLayout.LayoutParams(0,px(50),1);np.leftMargin=px(2);np.rightMargin=px(2);nav.addView(b,np);
+  }
+  root.addView(nav,lp(-1,-2));
+ }
+ private void today(){
+  label(body,"YOUR PRIVATE SCALP JOURNAL"); title(body,"Make it steady."); space(body,3);
+  paragraph(body,"Repeatable photos and a calmer routine for men tracking changes over time.");
+  space(body,15);
+  LinearLayout hero=card(body);hero.setBackground(fill(PALE,23,0));
+  LinearLayout headline=row();headline.setGravity(Gravity.CENTER_VERTICAL);hero.addView(headline,lp(-1,-2));
+  LinearLayout words=col();headline.addView(words,new LinearLayout.LayoutParams(0,-2,1));
+  label(words,"TODAY'S CHECK-IN");space(words,4);words.addView(txt("Same angle.\nBetter comparisons.",23,TEXT,true));
+  View motif=new Rings(this);headline.addView(motif,lp(px(84),px(92)));
+  paragraph(hero,entries.isEmpty()?"Start with a baseline. No account or upload needed.":entries.size()+" private "+(entries.size()==1?"photo":"photos")+" saved on this device.");
+  space(hero,12);hero.addView(action("Take a scalp photo",()->{tab=1;chooseZone();},true),lp(-1,-2));
+  LinearLayout steady=card(body);label(steady,"A MOMENT TO RESET");space(steady,5);
+  int day=(int)(System.currentTimeMillis()/86400000L);steady.addView(txt(NOTES[Math.floorMod(day,NOTES.length)],17,TEXT,false));
+  space(steady,11);steady.addView(action("Open a breathing pause",this::breathe,false));
+  paragraph(body,"Private by default. Photos stay inside Rootline unless you share screenshots yourself.");
+ }
+ private void chooseZone(){
+  alert().setTitle("Which area?").setItems(ZONES,(d,k)->{
+   zone=ZONES[k];tab=1; show();
+   Intent i=new Intent(this,ScalpCameraActivity.class).putExtra("zone",zone);startActivityForResult(i,42);
+  }).setNegativeButton("Cancel",null).show();
+ }
+ private void photos(){
+  label(body,"PRIVATE PROGRESS");title(body,"Scalp photos");space(body,3);
+  paragraph(body,"Use the same camera, lighting, hair condition and distance. Guides compare phone tilt, not hair density or head position.");
+  space(body,12);
+  LinearLayout p=card(body);label(p,"COMPARE THIS AREA");space(p,7);
+  Spinner drop=new Spinner(this);ArrayAdapter<String> ad=new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,ZONES);drop.setAdapter(ad);drop.setMinimumHeight(px(46));drop.setBackgroundTintList(android.content.res.ColorStateList.valueOf(ACCENT));p.addView(drop);drop.setSelection(Arrays.asList(ZONES).indexOf(zone));
+  drop.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){public void onNothingSelected(AdapterView<?> v){} public void onItemSelected(AdapterView<?> v,View item,int idx,long id){if(item instanceof TextView)((TextView)item).setTextColor(TEXT);if(!zone.equals(ZONES[idx])){zone=ZONES[idx];show();}}});
+  List<Entry> match=new ArrayList<>();for(Entry e:entries)if(e.zone.equals(zone))match.add(e);
+  if(match.isEmpty()){
+   space(p,8);paragraph(p,"No photos in this area yet. The first photo becomes your visual baseline.");
+  }else{
+   LinearLayout lr=row();lr.setBaselineAligned(false);p.addView(lr,lp(-1,-2));
+   if(match.size()>1){photoTile(lr,match.get(match.size()-1),"Baseline");photoTile(lr,match.get(0),"Latest");}
+   else photoTile(lr,match.get(0),"Baseline");
+   space(p,8);paragraph(p,match.get(0).alignment.isEmpty()?"Compare photos taken under similar conditions.":match.get(0).alignment);
+  }
+  space(p,10);p.addView(action("Take photo • "+zone,()->{startActivityForResult(new Intent(this,ScalpCameraActivity.class).putExtra("zone",zone),42);},true));
+  if(!match.isEmpty()){
+   LinearLayout hist=card(body);label(hist,"RECENT CHECK-INS");space(hist,5);
+   for(int j=0;j<Math.min(8,match.size());j++){
+    Entry en=match.get(j);LinearLayout rr=row();rr.setGravity(Gravity.CENTER_VERTICAL);
+    TextView date=txt(date(en.time),14,TEXT,false);rr.addView(date,new LinearLayout.LayoutParams(0,-2,1));rr.addView(action("View",()->viewPhoto(en),false),lp(px(67),px(43)));hist.addView(rr);space(hist,4);
+   }
+  }
+ }
+ private void photoTile(LinearLayout parent,Entry e,String name){
+  LinearLayout c=col();LinearLayout.LayoutParams w=new LinearLayout.LayoutParams(0,-2,1);w.setMargins(px(3),px(5),px(3),0);parent.addView(c,w);
+  label(c,name.toUpperCase(Locale.US));
+  ImageView img=new ImageView(this);img.setBackground(fill(PALE,13,0));img.setClipToOutline(true);img.setScaleType(ImageView.ScaleType.FIT_CENTER);img.setContentDescription(name+" scalp photo");img.setImageBitmap(bitmap(e,600));c.addView(img,lp(-1,px(160)));img.setOnClickListener(v->viewPhoto(e));
+  c.addView(txt(date(e.time),12,MUTED,false));
+ }
+ private Bitmap bitmap(Entry e,int max){
+  File f=new File(new File(getFilesDir(),"scalp_photos"),e.file);
+  BitmapFactory.Options o=new BitmapFactory.Options();o.inJustDecodeBounds=true;BitmapFactory.decodeFile(f.getAbsolutePath(),o);
+  o.inSampleSize=1;while(Math.max(o.outWidth,o.outHeight)/o.inSampleSize>max*2)o.inSampleSize*=2;
+  o.inJustDecodeBounds=false;return BitmapFactory.decodeFile(f.getAbsolutePath(),o);
+ }
+ private void viewPhoto(Entry e){
+  ImageView v=new ImageView(this);v.setScaleType(ImageView.ScaleType.FIT_CENTER);v.setImageBitmap(bitmap(e,1400));v.setAdjustViewBounds(true);v.setMaxHeight(px(450));
+  alert().setTitle(e.zone+" • "+date(e.time)).setView(v).setPositiveButton("Close",null).setNeutralButton("Delete",(di,k)->{
+    alert().setTitle("Delete this photo?").setMessage("This removes the local photo and its date from the journal.").setNegativeButton("Keep",null).setPositiveButton("Delete",(dd,kk)->{
+      File f=new File(new File(getFilesDir(),"scalp_photos"),e.file);
+      if(f.exists()&&!f.delete()){Toast.makeText(this,"Could not remove the photo.",Toast.LENGTH_SHORT).show();return;}
+      entries.remove(e);saveEntries();show();
+    }).show();
+  }).show();
+ }
+ private void feed(){
+  label(body,"THE EVIDENCE FEED");title(body,"What’s new");space(body,3);
+  paragraph(body,"Sources first. Separate study results from trial milestones and sponsor reports.");
+  space(body,11);
+  body.addView(action(fetching?"Loading PubMed…":"Check for recent PubMed papers",()->{if(!fetching)refresh();},true),lp(-1,-2));
+  space(body,6);paragraph(body,feedStatus.isEmpty()?"On demand only. Rootline sends a topic search, never your photos or check-ins.":feedStatus);space(body,12);
+  if(!updated.isEmpty()){label(body,"RECENT PUBMED RESULTS • NOT EDITORIALLY REVIEWED");space(body,6);for(Study s:updated)study(s);}
+  label(body,"CURATED RESEARCH");space(body,6);for(Study s:STARTER)study(s);
+ }
+ private void study(Study s){LinearLayout c=card(body);label(c,s.stamp);space(c,7);c.addView(txt(s.title,19,TEXT,true));space(c,5);paragraph(c,s.desc);space(c,9);c.addView(action("Read source ↗",()->open(s.url),false));}
+ private void refresh(){
+  fetching=true;feedStatus="Searching for newly published research…";show();
+  worker.execute(()->{
+   List<Study> fresh=new ArrayList<>();String msg;
+   try{
+    String term=URLEncoder.encode("(androgenetic alopecia[Title/Abstract] OR male pattern hair loss[Title/Abstract]) AND (clinical trial[Publication Type] OR randomized[Title/Abstract])","UTF-8");
+    String api="https://eutils.ncbi.nlm.nih.gov/entrez/eutils/";
+    JSONArray ids=request(api+"esearch.fcgi?db=pubmed&retmode=json&retmax=8&sort=pub_date&reldate=365&datetype=pdat&term="+term).getJSONObject("esearchresult").getJSONArray("idlist");
+    StringBuilder in=new StringBuilder();
+    for(int j=0;j<ids.length();j++){String s=ids.getString(j);if(s.matches("[0-9]{1,12}")){if(in.length()>0)in.append(',');in.append(s);}}
+    if(in.length()>0){
+     JSONObject out=request(api+"esummary.fcgi?db=pubmed&retmode=json&id="+in).getJSONObject("result");
+     JSONArray ui=out.getJSONArray("uids");
+     for(int k=0;k<ui.length();k++){
+      String id=ui.getString(k);if(!id.matches("[0-9]{1,12}"))continue;
+      JSONObject o=out.optJSONObject(id);if(o==null)continue;
+      String ti=o.optString("title").trim();if(ti.isEmpty())continue;
+      fresh.add(new Study(o.optString("pubdate","RECENT")+"  •  PUBMED",ti,o.optString("fulljournalname","Read the study details and limitations."),"https://pubmed.ncbi.nlm.nih.gov/"+id+"/"));
+     }
+    }
+    msg=fresh.isEmpty()?"No matching papers came back. The curated cards are still available.":"Updated just now from PubMed. These are search results, not treatment recommendations.";
+   }catch(Exception ex){msg="PubMed couldn’t be reached. The curated cards are still available.";}
+   String state=msg;runOnUiThread(()->{if(disposed)return;fetching=false;feedStatus=state;if(!fresh.isEmpty()){updated.clear();updated.addAll(fresh);}if(tab==2)show();});
+  });
+ }
+ private JSONObject request(String path) throws Exception{
+  HttpsURLConnectionSafe h=new HttpsURLConnectionSafe(path);return h.json();
+ }
+ private static final class HttpsURLConnectionSafe{
+  final String url; HttpsURLConnectionSafe(String u){url=u;}
+  JSONObject json()throws Exception{
+   javax.net.ssl.HttpsURLConnection c=(javax.net.ssl.HttpsURLConnection)new URL(url).openConnection();
+   c.setInstanceFollowRedirects(false);c.setConnectTimeout(8500);c.setReadTimeout(9000);c.setRequestProperty("Accept","application/json");
+   try{if(c.getResponseCode()!=200)throw new IOException("HTTP");try(InputStream i=c.getInputStream()){
+     ByteArrayOutputStream o=new ByteArrayOutputStream();byte[] b=new byte[8192];int n;while((n=i.read(b))!=-1){if(o.size()+n>1000000)throw new IOException("Response too large");o.write(b,0,n);}
+     return new JSONObject(new String(o.toByteArray(),StandardCharsets.UTF_8));
+   }}finally{c.disconnect();}
+  }
+ }
+ private void guide(){
+  label(body,"U.S. MEDICATION GUIDE");title(body,"Treatment guide");space(body,4);
+  paragraph(body,"For education, not diagnosis or a treatment plan. Check the product label and discuss prescription options with a clinician.");
+  space(body,13);
+  guideCard("LIQUID  •  OTC","5% topical solution","Often the less expensive option, especially in generic multipacks; prices vary. The example label contains alcohol and propylene glycol. Check the label if either ingredient has irritated your scalp.","Read solution Drug Facts","https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=c4326bb4-aa09-4bed-946e-df84d7c7ae48");
+  guideCard("FOAM  •  OTC","5% topical foam","The example foam does not list propylene glycol, but contains alcohol and other ingredients. Foam can cost more per labeled month. Compare the specific labels and package sizes.","Read foam Drug Facts","https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=d3260777-d56a-4a35-ac82-b0e8e8021517");
+  LinearLayout c=card(body);label(c,"COMPARE WHAT YOU WOULD PAY");space(c,7);c.addView(txt("Cost per labeled month",19,TEXT,true));paragraph(c,"Enter checkout price including shipping and the months of supply stated on the package.");
+  EditText price=input("Total cost",false),qty=input("Months of supply",false);
+  LinearLayout rr=row();rr.addView(price,new LinearLayout.LayoutParams(0,px(51),1));space(rr,0);rr.addView(qty,new LinearLayout.LayoutParams(0,px(51),1));c.addView(rr);TextView ans=txt("— per month",17,TEXT,true);c.addView(ans);space(c,8);
+  c.addView(action("Calculate",()->{
+   try{double x=Double.parseDouble(price.getText().toString().replace(',','.')),y=Double.parseDouble(qty.getText().toString().replace(',','.'));if(!Double.isFinite(x)||!Double.isFinite(y)||x<0||y<=0)throw new Exception();ans.setText(NumberFormat.getCurrencyInstance(Locale.US).format(x/y)+" per labeled month");}
+   catch(Exception ex){ans.setText("Enter a price and a supply greater than zero.");}
+  },false));
+  guideCard("TABLET  •  PRESCRIPTION","Oral is different","Oral minoxidil is prescription-only. Its U.S. approval is for certain cases of high blood pressure, not hair loss; use for hair loss is off-label. Ask a clinician rather than swapping one form for the other.","Read AAD guidance","https://www.aad.org/public/diseases/hair-loss/treatment/male-pattern-hair-loss-treatment");
+  label(body,"PRESCRIPTION  •  FINASTERIDE");space(body,6);
+  guideCard("ORAL FINASTERIDE 1 MG","What five years of treatment showed","Average hair counts peaked in the first two years, then declined slowly but stayed above baseline through year five with continued use. At year five, 35% on finasteride and 100% on placebo had fewer hairs than at baseline. Only 15 placebo participants had five-year hair counts, so read that comparison cautiously.","Read U.S. Propecia label","https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=6f904709-65aa-44ce-b144-b4c8a0416e36");
+  guideCard("U.S. LABEL","Sexual side effects","In year one, 3.8% on finasteride and 2.1% on placebo reported at least one of three effects: lower sex drive, erection problems or ejaculation problems. Each was reported in 0.3% or less by year five. Sexual symptoms continuing after stopping have also been reported; their frequency is unknown.","Read U.S. Propecia label","https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=6f904709-65aa-44ce-b144-b4c8a0416e36");
+  guideCard("EMA SAFETY REVIEW","Mood changes and suicidal thoughts","The EMA confirmed suicidal thoughts as a side effect of finasteride tablets, with unknown frequency. Its advice for anyone taking 1 mg tablets for hair loss: if your mood changes, stop taking them and contact your doctor promptly.","Read EMA safety advice","https://www.ema.europa.eu/en/medicines/human/referrals/finasteride-dutasteride-containing-medicinal-products");
+  guideCard("2024  •  OBSERVATIONAL STUDY","Depression in medical records","An Israeli study recorded depression within two years in 0.5% of men prescribed 1 mg finasteride for pattern hair loss and 0.4% of matched controls. The controls did not have diagnosed pattern hair loss, so the study cannot isolate the effect of the drug.","Read the study","https://pubmed.ncbi.nlm.nih.gov/39138902/");
+  LinearLayout safe=card(body);label(safe,"WHEN TO GET HELP");space(safe,6);
+  paragraph(safe,"Ask a clinician about sudden, patchy, or unexplained hair loss, or if your scalp is irritated. If you have heart disease, ask before use. Read your product’s warnings and keep it away from children and pets.");
+  space(safe,10);paragraph(safe,"Prototype has no ads, retail referral links, tracking SDKs or accounts.");
+ }
+ private void guideCard(String k,String title,String b,String l,String u){LinearLayout c=card(body);label(c,k);space(c,6);c.addView(txt(title,20,TEXT,true));space(c,4);paragraph(c,b);space(c,10);c.addView(action(l+" ↗",()->open(u),false));}
+ private EditText input(String hint,boolean dummy){EditText e=new EditText(this);e.setSingleLine();e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);e.setHint(hint);e.setHintTextColor(MUTED);e.setTextColor(TEXT);e.setTextSize(14);return e;}
+ private void open(String u){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(u)));}catch(ActivityNotFoundException e){alert().setTitle("Open this source on another device").setMessage(u).setPositiveButton("Close",null).show();}}
+ private void settings(){
+  String[] items={"Theme","Privacy","Delete all photos"};
+  alert().setTitle("Rootline settings").setItems(items,(d,k)->{
+   if(k==0){String[] a={"System","Light","Dark"};alert().setTitle("Theme").setSingleChoiceItems(a,Arrays.asList(a).indexOf(prefs.getString("theme","System")),(v,pos)->{prefs.edit().putString("theme",a[pos]).apply();v.dismiss();show();}).setNegativeButton("Cancel",null).show();}
+   else if(k==1){alert().setTitle("Private by default").setMessage("Photos and dates are stored in the app’s private storage. No account, photo upload, app analytics, or cloud backup is enabled. Research refresh sends a topic-only request to PubMed. Source links open in your browser.").setPositiveButton("Done",null).show();}
+   else alert().setTitle("Delete all scalp photos?").setMessage("This removes the photos and resets the angle baselines. It can’t be undone.").setNegativeButton("Keep them",null).setPositiveButton("Delete photos",(q,j)->deleteAll()).show();
+  }).show();
+ }
+ private void deleteAll(){
+  File dir=new File(getFilesDir(),"scalp_photos");File[] files=dir.listFiles();boolean ok=true;if(files!=null)for(File f:files)if(f.isFile()&&!f.delete())ok=false;
+  loadEntries(); if(ok){getSharedPreferences("scalp_tilt_baselines",MODE_PRIVATE).edit().clear().apply();}
+  if(!ok)Toast.makeText(this,"Some files could not be removed.",Toast.LENGTH_SHORT).show();
+  saveEntries();show();
+ }
+ private void breathe(){
+  LinearLayout box=col();box.setPadding(px(20),px(7),px(20),px(13));TextView phase=txt("Take a comfortable breath",22,TEXT,true);
+  phase.setGravity(Gravity.CENTER);box.addView(phase,lp(-1,px(75)));paragraph(box,"No timer to beat. Breathe comfortably and stop whenever you like.");
+  AlertDialog dialog=alert().setTitle("A quiet pause").setView(box).setPositiveButton("Done",null).create();
+  final Handler h=new Handler(Looper.getMainLooper());
+  final Runnable ticker=new Runnable(){int i=0;public void run(){if(!dialog.isShowing())return;phase.setText((i++%2==0)?"Breathe in gently":"Let the breath out");h.postDelayed(this,4200);}};
+  dialog.setOnDismissListener(v->h.removeCallbacks(ticker));dialog.show();h.post(ticker);
+ }
+ private void play(){
+  if(player!=null)return;
+  try{soundManager=(AudioManager)getSystemService(AUDIO_SERVICE);if(soundManager==null || soundManager.requestAudioFocus(focus,AudioManager.STREAM_MUSIC,AudioManager.AUDIOFOCUS_GAIN)!=AudioManager.AUDIOFOCUS_REQUEST_GRANTED)return;player=MediaPlayer.create(this,R.raw.calm);if(player!=null){player.setLooping(true);player.setVolume(.28f,.28f);player.start();}}
+  catch(RuntimeException e){stopAudio();}
+ }
+ private void stopAudio(){if(player!=null){try{player.release();}catch(RuntimeException ignored){}player=null;}if(soundManager!=null){soundManager.abandonAudioFocus(focus);soundManager=null;}}
+ private void loadEntries(){
+  entries.clear();Set<String> added=new HashSet<>();File dir=new File(getFilesDir(),"scalp_photos");
+  try{JSONArray j=new JSONArray(prefs.getString("entries","[]"));for(int n=0;n<j.length();n++){
+   JSONObject o=j.getJSONObject(n);String f=o.getString("file");if(f.matches("[a-zA-Z0-9_-]+\\.jpg")&&new File(dir,f).isFile()&&added.add(f))entries.add(new Entry(f,o.getString("zone"),o.getLong("time"),o.optString("alignment")));
+  }}catch(JSONException ignored){}
+  File[] fs=dir.listFiles();if(fs!=null)for(File f:fs){
+   String n=f.getName();if(n.matches("[a-zA-Z0-9_-]+\\.jpg")&&f.isFile()&&f.length()>0&&added.add(n)){
+    String z="Crown";for(String option:ZONES)if(n.startsWith(option.toLowerCase(Locale.US).replace(' ','-')+"_"))z=option;
+    entries.add(new Entry(n,z,f.lastModified(),""));
+   }
+  }
+  entries.sort((a,b)->Long.compare(b.time,a.time));
+ }
+ private void saveEntries(){
+  JSONArray j=new JSONArray();for(Entry e:entries)try{j.put(new JSONObject().put("file",e.file).put("zone",e.zone).put("time",e.time).put("alignment",e.alignment));}catch(JSONException ignored){}
+  prefs.edit().putString("entries",j.toString()).apply();
+ }
+ @Override protected void onActivityResult(int request,int result,Intent data){
+  super.onActivityResult(request,result,data);
+  if(request!=42||result!=RESULT_OK||data==null)return;
+  String path=data.getStringExtra("photo_path");if(path==null)return;
+  File f=new File(path),dir=new File(getFilesDir(),"scalp_photos");if(!dir.equals(f.getParentFile())||!f.isFile())return;
+  String z=data.getStringExtra("zone");if(Arrays.asList(ZONES).contains(z))zone=z;
+  String a=data.getStringExtra("alignment_status");for (Iterator<Entry> iter=entries.iterator();iter.hasNext();) {if(iter.next().file.equals(f.getName()))iter.remove();}
+  entries.add(0,new Entry(f.getName(),zone,data.getLongExtra("photo_time",System.currentTimeMillis()),a==null?"":a));
+  saveEntries();tab=1;show();Toast.makeText(this,"Photo saved on this device.",Toast.LENGTH_SHORT).show();
+ }
+ private String date(long t){return DateFormat.getDateInstance(DateFormat.MEDIUM).format(new Date(t));}
+ private class Rings extends View{
+  final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);Rings(Context c){super(c);setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);}
+  protected void onDraw(Canvas canvas){
+   float x=getWidth()*.52f,y=getHeight()*.54f,w=getWidth();
+   paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(px(1.05f));paint.setColor(dark?0xff679b82:0xff81a78d);
+   for(int i=0;i<4;i++)canvas.drawOval(x-w*(.23f+i*.062f),y-w*(.22f+i*.06f),x+w*(.23f+i*.062f),y+w*(.22f+i*.06f),paint);
+   paint.setStrokeWidth(px(2.2f));paint.setStrokeCap(Paint.Cap.ROUND);paint.setColor(ACCENT);
+   Path p=new Path();p.moveTo(x-w*.19f,y+w*.19f);p.cubicTo(x-w*.04f,y+w*.08f,x+w*.04f,y-w*.18f,x+w*.18f,y-w*.22f);p.cubicTo(x+w*.20f,y-w*.02f,x+w*.08f,y+w*.13f,x-w*.10f,y+w*.10f);canvas.drawPath(p,paint);
+  }
+ }
+}
