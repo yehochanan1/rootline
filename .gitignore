@@ -1,0 +1,37 @@
+# Local Android configuration and build output
+/build/
+/.gradle/
+/local.properties
+*.apk
+*.aab
+*.dex
+*.class
+__pycache__/
+
+# Signing material and local credentials
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.pem
+*.key
+key.properties
+keystore.properties
+.env
+.env.*
+*.log
+
+# Private user data and local exports
+/scalp_photos/
+/photos/
+/exports/
+/screenshots/
+*.jpg
+*.jpeg
+*.heic
+*.heif
+*.dng
+*.png
+*.webp
+*.sqlite*
+*.db
