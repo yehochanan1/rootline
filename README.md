@@ -54,6 +54,20 @@ equivalent toolchain layout. Debug signature only; never use the debug key
 for release. Keep the same key for app updates to preserve the journal.
 Signed output: `build/public/Rootline-Android-Prototype.apk`.
 
+## Continuous integration
+
+[Rootline CI](https://github.com/yehochanan1/rootline/actions) runs on source changes
+on main and PRs to main. It uses a standard GitHub-hosted Ubuntu runner with a
+five-minute limit and cancels superseded runs. Both camera-state tests must pass
+before compiling and verifying an APK with a disposable test key. A green run
+does not prove that the physical camera framing or audio experience works; test
+on a phone before release.
+
+No APK artifact, production signing material, personal photos, deployment, or
+release is created by CI. The installable APK uses the separately maintained
+signing key. Standard private-repo runner usage draws from the account's included
+allowance; set an Actions budget that stops paid overages in account billing.
+
 ## Device test checklist
 1. Open Today; check both palettes in Settings. Enable audio, leave the app,
    return, then switch it off. The app should not play in the background.
