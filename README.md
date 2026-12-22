@@ -54,19 +54,40 @@ equivalent toolchain layout. Debug signature only; never use the debug key
 for release. Keep the same key for app updates to preserve the journal.
 Signed output: `build/public/Rootline-Android-Prototype.apk`.
 
-## Continuous integration
+## Continuous integration: ROG Android lab
 
-[Rootline CI](https://github.com/yehochanan1/rootline/actions) runs on source changes
-on main and PRs to main. It uses a standard GitHub-hosted Ubuntu runner with a
-five-minute limit and cancels superseded runs. Both camera-state tests must pass
-before compiling and verifying an APK with a disposable test key. A green run
-does not prove that the physical camera framing or audio experience works; test
-on a phone before release.
+[Rootline ROG CI](https://github.com/yehochanan1/rootline/actions) runs only on
+the dedicated self-hosted runner labeled `rootline-android` for main-branch
+source changes (or manual dispatch on main). It does not fall back to
+GitHub-hosted compute. There is no scheduled job, artifact upload, or PR
+trigger. Superseded runs are cancelled. Keep this repository private and do
+not run untrusted pull requests on the host.
 
-No APK artifact, production signing material, personal photos, deployment, or
-release is created by CI. The installable APK uses the separately maintained
-signing key. Standard private-repo runner usage draws from the account's included
-allowance; set an Actions budget that stops paid overages in account billing.
+### One-time runner setup
+
+1. On the ROG, use the existing, unprivileged `android-lab` account:
+   `sudo -Hu android-lab bash --noprofile --norc`.
+2. Open [New repository runner](https://github.com/yehochanan1/rootline/settings/actions/runners/new).
+   Select Linux and x64. Follow GitHub's displayed download and verification
+   commands in the lab shell. Use the repository-scoped registration command
+   and append `--name rootline-rog --labels rootline-android`. Do not paste the
+   short-lived registration token into chats or commit it. Do not run the
+   runner as root or give it access to private files or release signing keys.
+3. While you want builds to run, start `./run.sh` as android-lab. Stop the
+   listener when done or before Shabbat; no emulator needs to stay running.
+   Once you verify a first successful test, persistent service startup can
+   be considered separately.
+
+The SDK and the existing AyahLab AVD are prerequisites. The script
+`tests/rog-ci.sh` runs both capture logic tests, builds a test-only app
+with a temporary signing key, boots a headless read-only AyahLab instance
+on a dedicated port, confirms it is an emulator, and installs and launches
+the app. The instance it started is stopped after the test. A green run
+does not verify physical scalp framing, sensor behavior, or real-device
+audio. Those remain real phone tests.
+
+[Self-hosted runner docs](https://docs.github.com/en/actions/how-tos/manage-runners/self-hosted-runners/add-runners)
+ · [Actions billing](https://docs.github.com/en/actions/concepts/billing-and-usage).
 
 ## Device test checklist
 1. Open Today; check both palettes in Settings. Enable audio, leave the app,

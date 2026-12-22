@@ -16,38 +16,22 @@ permissions:
   contents: read
 
 concurrency:
-  group: rootline-ci-${{ github.ref }}
+  group: rootline-rog-android
   cancel-in-progress: true
 
 jobs:
   build-and-test:
+    if: github.ref == 'refs/heads/main'
     runs-on: [self-hosted, linux, x64, rootline-android]
     timeout-minutes: 12
-    env:
-      ROOTLINE_DEBUG_KEY: ${{ runner.temp }}/rootline-disposable-ci.p12
     steps:
-      - name: Check out repository
+      - name: Check out the private repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Test capture logic
+      - name: Build, test, and launch on the ROG Android lab
         shell: bash
         run: |
-          set -euo pipefail
-          out="$(mktemp -d)"
-          javac -d "$out" \
-            src/lab/ayah/hairjournal/AutoCaptureGate.java \
-            src/lab/ayah/hairjournal/CrownCaptureGate.java \
-            tests/AutoCaptureGateTest.java tests/CrownCaptureGateTest.java
-          java -cp "$out" lab.ayah.hairjournal.AutoCaptureGateTest
-          java -cp "$out" lab.ayah.hairjournal.CrownCaptureGateTest
-      - name: Build and verify Android app
-        shell: bash
-        run: |
-          set -euo pipefail
-          test -f "$ANDROID_HOME/platforms/android-35/android.jar"
-          test -x "$ANDROID_HOME/build-tools/35.0.0/aapt2"
-          bash build.sh
-          test -s build/public/Rootline-Android-Prototype.apk
-          echo '### Rootline checks passed' >> "$GITHUB_STEP_SUMMARY"
-          echo 'Both capture logic tests, Java compilation, APK signing and zip alignment passed. This disposable CI build is not a release and is not saved as an artifact.' >> "$GITHUB_STEP_SUMMARY"
+          bash tests/rog-ci.sh
+          echo '### Rootline ROG checks passed' >> "$GITHUB_STEP_SUMMARY"
+          echo 'Camera logic, APK build/signature and emulator install/launch passed. No user phone, saved photos or releases were modified.' >> "$GITHUB_STEP_SUMMARY"
