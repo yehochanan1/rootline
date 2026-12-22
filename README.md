@@ -14,7 +14,7 @@ grow hair. The ambient audio was generated for this prototype.
   or preview moves or the light drops. It does not detect the scalp itself,
   measure distance, or guarantee head position. Review is required before saving. Compare
   oldest and newest photos, inspect history, and delete an image or reset.
-- Research: five dated, clearly labeled curated stories, plus an on-demand
+- Research: dated, clearly labeled curated stories, plus an on-demand
   PubMed search for recent trial-related abstracts. It does not scrape
   independent social discussions or auto-summarize unreviewed studies.
 - Guide: U.S. OTC foam and solution Drug Facts, a price per labeled month
