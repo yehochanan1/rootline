@@ -1,4 +1,4 @@
-# Rootline · Android prototype 0.5
+# Rootline · Android prototype 0.5.1
 
 December 2026 · Working name · Android 6.0+ · U.S. medication guide
 
@@ -26,8 +26,7 @@ grow hair. The ambient audio was generated for this prototype.
 - Research: dated, clearly labeled curated stories, plus an on-demand
   PubMed search for recent trial-related abstracts. It does not scrape
   independent social discussions or auto-summarize unreviewed studies.
-- Guide: U.S. OTC foam and solution Drug Facts, a price per labeled month
-  calculator, plus a source-linked oral finasteride section covering long-term
+- Guide: U.S. OTC foam and solution Drug Facts, practical cost guidance, plus a source-linked oral finasteride section covering long-term
   results, side effects, and regulatory guidance.
 - Visual: sage light and forest dark, with a system/manual toggle.
 
@@ -65,8 +64,7 @@ Signed output: `build/public/Rootline-Android-Prototype.apk`.
 3. Delete a photo, then reset all photos from Settings. Test Camera denied,
    sensor unavailable, network offline, and no camera cases.
 4. Refresh Research on a network; check category labels and source links.
-   Confirm failure leaves the curated cards. Try total price 36 and months 3
-   in Guide; the result should be $12.00 per labeled month.
+   Confirm failure leaves the curated cards. Check the Guide source links.
 
 ## Automated check
 `tests/AutoCaptureGateTest.java` exercises preparation, steady lock, restart on

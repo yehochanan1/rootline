@@ -8,7 +8,6 @@ import android.graphics.drawable.GradientDrawable;
 import android.media.*;
 import android.net.Uri;
 import android.os.*;
-import android.text.*;
 import android.view.*;
 import android.widget.*;
 import org.json.*;
@@ -284,13 +283,6 @@ public class MainActivity extends Activity {
   shedding.addView(action("Read U.S. leaflet ↗",()->open("https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=c4326bb4-aa09-4bed-946e-df84d7c7ae48"),false));
   shedding.addView(action("Read 49-person study ↗",()->open("https://doi.org/10.1080/09546634.2025.2480739"),false));
   shedding.addView(action("Read three-hospital study ↗",()->open("https://pubmed.ncbi.nlm.nih.gov/40835129/"),false));
-  LinearLayout c=card(body);label(c,"COMPARE WHAT YOU WOULD PAY");space(c,7);c.addView(txt("Cost per labeled month",19,TEXT,true));paragraph(c,"Enter checkout price including shipping and the months of supply stated on the package.");
-  EditText price=input("Total cost",false),qty=input("Months of supply",false);
-  LinearLayout rr=row();rr.addView(price,new LinearLayout.LayoutParams(0,px(51),1));space(rr,0);rr.addView(qty,new LinearLayout.LayoutParams(0,px(51),1));c.addView(rr);TextView ans=txt("— per month",17,TEXT,true);c.addView(ans);space(c,8);
-  c.addView(action("Calculate",()->{
-   try{double x=Double.parseDouble(price.getText().toString().replace(',','.')),y=Double.parseDouble(qty.getText().toString().replace(',','.'));if(!Double.isFinite(x)||!Double.isFinite(y)||x<0||y<=0)throw new Exception();ans.setText(NumberFormat.getCurrencyInstance(Locale.US).format(x/y)+" per labeled month");}
-   catch(Exception ex){ans.setText("Enter a price and a supply greater than zero.");}
-  },false));
   guideCard("TABLET  •  PRESCRIPTION","Oral is different","Oral minoxidil is prescription-only. Its U.S. approval is for certain cases of high blood pressure, not hair loss; use for hair loss is off-label. Ask a clinician rather than swapping one form for the other.","Read AAD guidance","https://www.aad.org/public/diseases/hair-loss/treatment/male-pattern-hair-loss-treatment");
   label(body,"PRESCRIPTION  •  FINASTERIDE");space(body,6);
   guideCard("ORAL FINASTERIDE 1 MG","What five years of treatment showed","Average hair counts peaked in the first two years, then declined slowly but stayed above baseline through year five with continued use. At year five, 35% on finasteride and 100% on placebo had fewer hairs than at baseline. Only 15 placebo participants had five-year hair counts. A separate photo assessment rated 90% on finasteride and 25% on placebo as stable or improved at year five. Photo ratings and hair counts measure different things.","Read U.S. Propecia label","https://dailymed.nlm.nih.gov/dailymed/drugInfo.cfm?setid=6f904709-65aa-44ce-b144-b4c8a0416e36");
@@ -304,7 +296,6 @@ public class MainActivity extends Activity {
   space(safe,10);paragraph(safe,"Prototype has no ads, retail referral links, tracking SDKs or accounts.");
  }
  private void guideCard(String k,String title,String b,String l,String u){LinearLayout c=card(body);label(c,k);space(c,6);c.addView(txt(title,20,TEXT,true));space(c,4);paragraph(c,b);space(c,10);c.addView(action(l+" ↗",()->open(u),false));}
- private EditText input(String hint,boolean dummy){EditText e=new EditText(this);e.setSingleLine();e.setInputType(android.text.InputType.TYPE_CLASS_NUMBER|android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL);e.setHint(hint);e.setHintTextColor(MUTED);e.setTextColor(TEXT);e.setTextSize(14);return e;}
  private void open(String u){try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(u)));}catch(ActivityNotFoundException e){alert().setTitle("Open this source on another device").setMessage(u).setPositiveButton("Close",null).show();}}
  private void settings(){
   String[] items={"Theme","Privacy","Delete all photos"};
