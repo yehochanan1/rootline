@@ -1,16 +1,7 @@
-name: Rootline CI
+name: Rootline ROG CI
 
 on:
   push:
-    branches: [main]
-    paths:
-      - 'src/**'
-      - 'tests/**'
-      - 'res/**'
-      - 'AndroidManifest.xml'
-      - 'build.sh'
-      - '.github/workflows/android-ci.yml'
-  pull_request:
     branches: [main]
     paths:
       - 'src/**'
@@ -30,8 +21,8 @@ concurrency:
 
 jobs:
   build-and-test:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    runs-on: [self-hosted, linux, x64, rootline-android]
+    timeout-minutes: 12
     env:
       ROOTLINE_DEBUG_KEY: ${{ runner.temp }}/rootline-disposable-ci.p12
     steps:
