@@ -35,13 +35,14 @@ public class MainActivity extends Activity {
  }
  static final class Study {
   final String stamp, title, desc, url;
-  Study(String s,String t,String d,String u){stamp=s;title=t;desc=d;url=u;}
+  final String[] supportingSources;
+  Study(String s,String t,String d,String u,String... sources){stamp=s;title=t;desc=d;url=u;supportingSources=sources;}
  }
  final List<Study> updated=new ArrayList<>();
  final ExecutorService worker=Executors.newSingleThreadExecutor();
  final List<Entry> entries=new ArrayList<>();
  static final Study[] STARTER={
-  new Study("DEC 11, 2026  •  SPONSOR / REGULATORY UPDATE","Pyrilutamide (KX-826): late-stage research","In a 666-person trial in China, Kintor reported about 15 more non-vellus hairs per cm² from baseline at 24 weeks with its 1% formulation versus about 5 with vehicle. These were target-area counts, not proof of hairline restoration. An earlier phase 3 did not show a statistically significant advantage over vehicle. The December manufacturing license is not marketing approval for hair loss.","https://en.kintor.com.cn/news_details/22.html"),
+  new Study("DEC 11, 2026  •  SPONSOR / REGULATORY UPDATE","Pyrilutamide (KX-826): late-stage research","In a 666-person trial in China, Kintor reported about 15 more non-vellus hairs per cm² from baseline at 24 weeks with its 1% formulation versus about 5 with vehicle. These were target-area counts, not proof of hairline restoration. An earlier phase 3 did not show a statistically significant advantage over vehicle. The December manufacturing license is not marketing approval for hair loss.","https://en.kintor.com.cn/news_details/22.html","https://www1.hkexnews.hk/listedco/listconews/sehk/2025/0429/2025042904284.pdf#page=169","https://en.kintor.com.cn/news_details/28.html"),
   new Study("DEC 9, 2026  •  EARLY RESEARCH / LAB","SEMA3C and the hair growth cycle","Researchers found lower SEMA3C expression in affected areas in both pattern hair loss and alopecia areata. Human hair follicles grown in the lab grew longer over six days when given SEMA3C. This did not test scalp regrowth or safety in people.","https://doi.org/10.3389/fmed.2026.2023760"),
   new Study("NOV 3, 2026  •  EARLY RESEARCH / MICE","An experimental comb treatment outperformed minoxidil in mice","At day 28, fur covered nearly all of the treated patch versus about 70% with topical minoxidil in the same mouse model. The better result came from electrical stimulation combined with two experimental treatments, not the comb alone. Safety and benefit in humans were not tested.","https://www.nature.com/articles/s41467-026-79122-3"),
   new Study("OCT 14, 2026  •  TRIAL UPDATE","PP405 enters a Phase 2/3 trial","The sponsor reported the first participant was dosed in AWAKEN, a trial of topical PP405 in men with pattern hair loss. That is a milestone, not an efficacy result or an approval.","https://clinicaltrials.gov/study/NCT07819435"),
@@ -218,7 +219,7 @@ public class MainActivity extends Activity {
   if(!updated.isEmpty()){label(body,"RECENT PUBMED RESULTS • NOT EDITORIALLY REVIEWED");space(body,6);for(Study s:updated)study(s);}
   label(body,"CURATED RESEARCH");space(body,6);for(Study s:STARTER)study(s);
  }
- private void study(Study s){LinearLayout c=card(body);label(c,s.stamp);space(c,7);c.addView(txt(s.title,19,TEXT,true));space(c,5);paragraph(c,s.desc);space(c,9);c.addView(action("Read source ↗",()->open(s.url),false));}
+ private void study(Study s){LinearLayout c=card(body);label(c,s.stamp);space(c,7);c.addView(txt(s.title,19,TEXT,true));space(c,5);paragraph(c,s.desc);space(c,9);c.addView(action("Read source ↗",()->open(s.url),false));for(int i=0;i<s.supportingSources.length;i++){final String link=s.supportingSources[i];c.addView(action("Supporting source "+(i+1)+" ↗",()->open(link),false));}}
  private void refresh(){
   fetching=true;feedStatus="Searching for newly published research…";show();
   worker.execute(()->{
