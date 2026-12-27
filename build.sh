@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 cd "$(dirname "$0")"
-sdk="${ANDROID_HOME:-$HOME/ayah-android-lab/sdk}"
+sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
 sdk="$(realpath -m "$sdk")"
 bt="${ROOTLINE_BUILD_TOOLS:-$sdk/build-tools/35.0.0}"
 platform="${ROOTLINE_ANDROID_JAR:-$sdk/platforms/android-35/android.jar}"
